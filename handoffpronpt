@@ -1,0 +1,229 @@
+# プロジェクト引き継ぎ：SNSブラックリストデータベースサービス
+
+## プロジェクト概要
+
+YouTubeなどのSNSで悪質なコメントをしたユーザーを、コミュニティで記録・参照できるデータベースサービス。
+「大島テル（事故物件サイト）のSNSアカウント版」をイメージしたサービス。
+
+**コンセプト**
+
+- 悪質コメントのURLとアカウントを紐付けて記録する
+- 評価の判断は閲覧者に委ねる（運営は善悪を判断しない）
+- 「このアカウント、過去にも似たことやってるか？」と気軽に調べられる
+- 記録されるという事実自体が迷惑行為の抑止力になることを期待
+
+-----
+
+## 技術スタック
+
+- **フレームワーク**: Next.js 14 (App Router, TypeScript)
+- **データベース**: Supabase (PostgreSQL)
+- **スタイリング**: Tailwind CSS
+- **重複評価防止**: FingerprintJS（無料版）＋ IPアドレスハッシュ化
+- **ホスティング**: Vercel
+- **ソース管理**: GitHub
+- **開発環境**: Claude Code
+
+**開発フロー**
+Claude Codeで開発 → GitHubにpush → Vercelが自動デプロイ
+
+-----
+
+## データベース設計（Supabase）
+
+以下のSQLをSupabaseのSQL Editorで実行済みであることを前提とする。
+
+```sql
+-- プラットフォームマスタ（将来のX・TikTok等への拡張用）
+CREATE TABLE platforms (
+  id          SERIAL PRIMARY KEY,
+  name        VARCHAR(50)  NOT NULL UNIQUE,
+  base_url    VARCHAR(255) NOT NULL,
+  is_active   BOOLEAN      NOT NULL DEFAULT true,
+  created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO platforms (name, base_url) VALUES ('YouTube', 'https://youtube.com');
+
+-- アカウント（悪質ユーザー）
+CREATE TABLE accounts (
+  id           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+  platform_id  INT          NOT NULL REFERENCES platforms(id),
+  account_id   VARCHAR(255) NOT NULL,
+  account_name VARCHAR(255),
+  account_url  VARCHAR(500) NOT NULL,
+  created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  UNIQUE (platform_id, account_id)
+);
+
+-- 登録されたコメント（本文は持たない、URLのみ）
+CREATE TABLE reports (
+  id           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id   UUID         NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  platform_id  INT          NOT NULL REFERENCES platforms(id),
+  comment_url  VARCHAR(500) NOT NULL UNIQUE,
+  created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- 評価
+CREATE TABLE ratings (
+  id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_id       UUID        NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  category        VARCHAR(50) NOT NULL
+                  CHECK (category IN ('誹謗中傷', 'スパム', '荒らし', '不適切', 'その他')),
+  ip_hash         VARCHAR(64),
+  fingerprint_id  VARCHAR(64),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 重複評価防止
+CREATE UNIQUE INDEX idx_ratings_unique_ip
+  ON ratings(report_id, ip_hash) WHERE ip_hash IS NOT NULL;
+CREATE UNIQUE INDEX idx_ratings_unique_fp
+  ON ratings(report_id, fingerprint_id) WHERE fingerprint_id IS NOT NULL;
+
+-- 集計ビュー
+CREATE VIEW account_summary AS
+SELECT
+  a.id                    AS account_id,
+  a.account_name,
+  a.account_url,
+  p.name                  AS platform_name,
+  COUNT(DISTINCT r.id)    AS report_count,
+  COUNT(rt.id)            AS rating_count,
+  a.created_at
+FROM accounts a
+JOIN platforms p ON a.platform_id = p.id
+LEFT JOIN reports r  ON r.account_id = a.id
+LEFT JOIN ratings rt ON rt.report_id = r.id
+GROUP BY a.id, a.account_name, a.account_url, p.name, a.created_at;
+
+-- RLS設定
+ALTER TABLE platforms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE accounts  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reports   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ratings   ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "誰でも閲覧可" ON platforms FOR SELECT USING (true);
+CREATE POLICY "誰でも閲覧可" ON accounts  FOR SELECT USING (true);
+CREATE POLICY "誰でも閲覧可" ON reports   FOR SELECT USING (true);
+CREATE POLICY "誰でも閲覧可" ON ratings   FOR SELECT USING (true);
+
+CREATE POLICY "バックエンドのみ書き込み可" ON accounts
+  FOR INSERT WITH CHECK (auth.role() = 'service_role');
+CREATE POLICY "バックエンドのみ書き込み可" ON reports
+  FOR INSERT WITH CHECK (auth.role() = 'service_role');
+CREATE POLICY "バックエンドのみ書き込み可" ON ratings
+  FOR INSERT WITH CHECK (auth.role() = 'service_role');
+```
+
+-----
+
+## ディレクトリ構成
+
+```
+my-app/
+├── app/
+│   ├── page.tsx                  # トップ（検索ページ）
+│   ├── account/[id]/page.tsx     # アカウント詳細
+│   ├── register/page.tsx         # コメント登録フォーム
+│   └── api/
+│       ├── accounts/route.ts     # アカウント検索API
+│       ├── reports/route.ts      # コメント登録API
+│       └── ratings/route.ts      # 評価登録API
+├── lib/
+│   ├── supabase.ts               # Supabaseクライアント
+│   └── hash.ts                   # IPハッシュ化ユーティリティ
+├── components/
+│   ├── SearchBar.tsx
+│   ├── AccountCard.tsx
+│   └── RatingBadge.tsx
+├── .env.local                    # ローカル環境変数（gitignore済み）
+└── .gitignore
+```
+
+-----
+
+## 環境変数
+
+`.env.local`に以下を設定（Vercelのダッシュボードにも同様に設定する）：
+
+```
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+IP_SALT=ランダムな文字列（IPハッシュ化用）
+```
+
+**重要**: `SUPABASE_SERVICE_ROLE_KEY`は絶対にGitHubにpushしないこと。`.gitignore`に`.env.local`が含まれていることを必ず確認する。
+
+-----
+
+## 主要な実装方針
+
+### 重複評価防止
+
+ユーザー登録不要の方針。以下の2つを組み合わせて重複を防ぐ：
+
+- IPアドレスをSHA-256+saltでハッシュ化して保存
+- FingerprintJS（無料版）のvisitorIdを保存
+- 同一report_idに対して同一ip_hashまたはfingerprint_idからの評価は拒否
+
+### コメントURLについて
+
+コメント本文はDBに持たない。URLのみ保存し、内容を見たい人は外部リンクで飛ぶ設計。
+YouTubeのコメント固定URLの形式：
+
+```
+https://www.youtube.com/watch?v=VIDEO_ID&lc=COMMENT_ID
+```
+
+### 将来の拡張
+
+`platforms`テーブルにレコードを追加するだけでX・TikTok等に対応できる設計になっている。
+
+-----
+
+## 実装してほしい画面・機能
+
+### 優先度：高
+
+1. **トップページ（検索）** - アカウント名またはURLで検索、最近登録されたアカウント一覧
+1. **アカウント詳細ページ** - コメント数・評価数サマリ、カテゴリ別内訳、コメント一覧（外部リンク）
+1. **登録フォーム** - コメントURLを貼り付け→アカウント情報入力→カテゴリ選択→送信
+1. **評価API** - 重複チェック付き
+
+### 優先度：中
+
+1. **アカウント検索API** - 部分一致検索
+1. **スパム対策** - レート制限（同一IPから短時間に大量登録を防ぐ）
+
+-----
+
+## セットアップ手順（まだ実施していない場合）
+
+```bash
+# プロジェクト作成
+npx create-next-app@latest my-app --typescript --tailwind --app
+cd my-app
+
+# 依存パッケージ追加
+npm install @supabase/supabase-js @fingerprintjs/fingerprintjs
+
+# GitHubリポジトリと連携
+git init
+git remote add origin https://github.com/yourname/yourrepo.git
+
+# Vercelと連携
+# → Vercelダッシュボードで「New Project」→ GitHubリポジトリを選択
+```
+
+-----
+
+## 注意事項・設計上の判断
+
+- ユーザー登録機能は**意図的に省いている**（摩擦を減らすため）
+- 評価の正当性判断は運営がしない（閲覧者に委ねる）
+- 現時点では収益化を考えず、まず動くものを作ることを優先
+- Vercel無料プランを使うため商用利用は後回し
+- コスト目標：ドメイン代のみ（年1,500円程度）で運用できる規模を想定
