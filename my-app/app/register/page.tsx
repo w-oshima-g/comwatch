@@ -15,6 +15,7 @@ export default function RegisterPage() {
   const [category, setCategory] = useState<Category>('誹謗中傷');
   const [fingerprintId, setFingerprintId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isFetchingInfo, setIsFetchingInfo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
@@ -26,6 +27,46 @@ export default function RegisterPage() {
       });
     });
   }, []);
+
+  // コメントURLからアカウントURLと名前を自動取得
+  async function handleCommentUrlBlur() {
+    const url = commentUrl.trim();
+    if (!url || !url.includes('lc=')) return;
+
+    setIsFetchingInfo(true);
+    try {
+      const res = await fetch(`/api/youtube-info?commentUrl=${encodeURIComponent(url)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.accountUrl && !accountUrl) setAccountUrl(data.accountUrl);
+      if (data.accountName && !accountName) setAccountName(data.accountName);
+    } catch {
+      // 取得失敗は無視（手動入力にフォールバック）
+    } finally {
+      setIsFetchingInfo(false);
+    }
+  }
+
+  // アカウントURLからアカウント名を自動取得
+  async function handleAccountUrlBlur() {
+    const url = accountUrl.trim();
+    if (!url || accountName) return; // すでに名前が入力済みならスキップ
+
+    const isYouTubeChannelUrl = /youtube\.com\/(@|channel\/)/.test(url);
+    if (!isYouTubeChannelUrl) return;
+
+    setIsFetchingInfo(true);
+    try {
+      const res = await fetch(`/api/youtube-info?accountUrl=${encodeURIComponent(url)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.accountName) setAccountName(data.accountName);
+    } catch {
+      // 取得失敗は無視
+    } finally {
+      setIsFetchingInfo(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -101,12 +142,13 @@ export default function RegisterPage() {
                 type="url"
                 value={commentUrl}
                 onChange={(e) => setCommentUrl(e.target.value)}
+                onBlur={handleCommentUrlBlur}
                 placeholder="https://www.youtube.com/watch?v=...&lc=..."
                 required
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               <p className="text-xs text-gray-500 mt-1">
-                YouTubeのコメントを右クリック → 「リンクをコピー」で取得できます
+                YouTubeのコメントを右クリック → 「リンクをコピー」で取得できます。入力後にアカウント情報を自動取得します。
               </p>
             </div>
 
@@ -114,11 +156,15 @@ export default function RegisterPage() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 アカウントURL <span className="text-red-500">*</span>
+                {isFetchingInfo && (
+                  <span className="ml-2 text-xs text-blue-500 font-normal">取得中...</span>
+                )}
               </label>
               <input
                 type="url"
                 value={accountUrl}
                 onChange={(e) => setAccountUrl(e.target.value)}
+                onBlur={handleAccountUrlBlur}
                 placeholder="https://www.youtube.com/@username"
                 required
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -164,7 +210,7 @@ export default function RegisterPage() {
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isFetchingInfo}
               className="w-full bg-red-600 text-white py-2.5 rounded-lg font-medium hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {isSubmitting ? '送信中...' : '報告する'}
