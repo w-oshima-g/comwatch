@@ -16,6 +16,7 @@ export default function RegisterPage() {
   const [fingerprintId, setFingerprintId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFetchingInfo, setIsFetchingInfo] = useState(false);
+  const [fetchInfoStatus, setFetchInfoStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
@@ -34,14 +35,21 @@ export default function RegisterPage() {
     if (!url || !url.includes('lc=')) return;
 
     setIsFetchingInfo(true);
+    setFetchInfoStatus('loading');
     try {
       const res = await fetch(`/api/youtube-info?commentUrl=${encodeURIComponent(url)}`);
-      if (!res.ok) return;
       const data = await res.json();
+      if (!res.ok) {
+        console.error('[youtube-info] error:', data);
+        setFetchInfoStatus('error');
+        return;
+      }
       if (data.accountUrl && !accountUrl) setAccountUrl(data.accountUrl);
       if (data.accountName && !accountName) setAccountName(data.accountName);
-    } catch {
-      // 取得失敗は無視（手動入力にフォールバック）
+      setFetchInfoStatus('ok');
+    } catch (e) {
+      console.error('[youtube-info] fetch failed:', e);
+      setFetchInfoStatus('error');
     } finally {
       setIsFetchingInfo(false);
     }
@@ -56,13 +64,20 @@ export default function RegisterPage() {
     if (!isYouTubeChannelUrl) return;
 
     setIsFetchingInfo(true);
+    setFetchInfoStatus('loading');
     try {
       const res = await fetch(`/api/youtube-info?accountUrl=${encodeURIComponent(url)}`);
-      if (!res.ok) return;
       const data = await res.json();
+      if (!res.ok) {
+        console.error('[youtube-info] error:', data);
+        setFetchInfoStatus('error');
+        return;
+      }
       if (data.accountName) setAccountName(data.accountName);
-    } catch {
-      // 取得失敗は無視
+      setFetchInfoStatus('ok');
+    } catch (e) {
+      console.error('[youtube-info] fetch failed:', e);
+      setFetchInfoStatus('error');
     } finally {
       setIsFetchingInfo(false);
     }
@@ -156,8 +171,14 @@ export default function RegisterPage() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 アカウントURL <span className="text-red-500">*</span>
-                {isFetchingInfo && (
+                {fetchInfoStatus === 'loading' && (
                   <span className="ml-2 text-xs text-blue-500 font-normal">取得中...</span>
+                )}
+                {fetchInfoStatus === 'ok' && (
+                  <span className="ml-2 text-xs text-green-600 font-normal">自動取得しました</span>
+                )}
+                {fetchInfoStatus === 'error' && (
+                  <span className="ml-2 text-xs text-orange-500 font-normal">自動取得に失敗しました（手動で入力してください）</span>
                 )}
               </label>
               <input
