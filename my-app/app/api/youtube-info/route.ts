@@ -21,6 +21,8 @@ export async function GET(req: NextRequest) {
 }
 
 async function fetchFromCommentUrl(commentUrl: string) {
+  console.log('[youtube-info] commentUrl:', commentUrl);
+
   let url: URL;
   try {
     url = new URL(commentUrl);
@@ -38,10 +40,12 @@ async function fetchFromCommentUrl(commentUrl: string) {
   const data = await res.json();
 
   if (!res.ok || !data.items?.length) {
+    console.error('[youtube-info] comment not found. status:', res.status, 'body:', JSON.stringify(data));
     return NextResponse.json({ error: 'Comment not found' }, { status: 404 });
   }
 
   const snippet = data.items[0].snippet;
+  console.log('[youtube-info] result - accountUrl:', snippet.authorChannelUrl, 'accountName:', snippet.authorDisplayName);
   return NextResponse.json({
     accountUrl: snippet.authorChannelUrl,
     accountName: snippet.authorDisplayName,
