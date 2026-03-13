@@ -90,9 +90,6 @@ export async function POST(request: NextRequest) {
     .single();
 
   if (reportError) {
-    if (reportError.code === '23505') {
-      return NextResponse.json({ error: 'このコメントURLはすでに登録されています。' }, { status: 409 });
-    }
     return NextResponse.json({ error: reportError.message }, { status: 500 });
   }
 
