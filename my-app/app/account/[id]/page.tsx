@@ -10,6 +10,13 @@ interface Report {
   ratings: Array<{ category: string }>;
 }
 
+interface GroupedReport {
+  comment_url: string;
+  count: number;
+  latest_created_at: string;
+  ratings: Array<{ category: string }>;
+}
+
 interface PageProps {
   params: Promise<{ id: string }>;
 }
@@ -45,12 +52,35 @@ function countByCategory(ratings: Array<{ category: string }>) {
   return counts;
 }
 
+function groupReports(reports: Report[]): GroupedReport[] {
+  const map = new Map<string, GroupedReport>();
+  for (const r of reports) {
+    const existing = map.get(r.comment_url);
+    if (existing) {
+      existing.count++;
+      existing.ratings.push(...r.ratings);
+      if (r.created_at > existing.latest_created_at) {
+        existing.latest_created_at = r.created_at;
+      }
+    } else {
+      map.set(r.comment_url, {
+        comment_url: r.comment_url,
+        count: 1,
+        latest_created_at: r.created_at,
+        ratings: [...r.ratings],
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 export default async function AccountPage({ params }: PageProps) {
   const { id } = await params;
   const account = await getAccount(id);
   if (!account) notFound();
 
   const reports = await getReports(id);
+  const groupedReports = groupReports(reports);
 
   // 全評価のカテゴリ集計
   const allRatings = reports.flatMap((r) => r.ratings);
@@ -114,29 +144,36 @@ export default async function AccountPage({ params }: PageProps) {
         {/* コメント一覧 */}
         <h2 className="text-lg font-semibold text-gray-700 mb-3">報告されたコメント</h2>
 
-        {reports.length === 0 ? (
+        {groupedReports.length === 0 ? (
           <p className="text-gray-500 text-center py-8">コメントはまだありません。</p>
         ) : (
           <div className="space-y-3">
-            {reports.map((report) => {
+            {groupedReports.map((report) => {
               const cats = countByCategory(report.ratings);
               return (
-                <div key={report.id} className="bg-white rounded-xl border border-gray-200 p-4">
-                  <a
-                    href={report.comment_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline text-sm break-all"
-                  >
-                    {report.comment_url}
-                  </a>
+                <div key={report.comment_url} className="bg-white rounded-xl border border-gray-200 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <a
+                      href={report.comment_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-blue-600 hover:underline text-sm break-all"
+                    >
+                      {report.comment_url}
+                    </a>
+                    {report.count > 1 && (
+                      <span className="shrink-0 text-xs font-semibold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">
+                        {report.count}件の報告
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-2 flex flex-wrap gap-1">
                     {Object.entries(cats).map(([cat, count]) => (
                       <RatingBadge key={cat} category={cat} count={count} />
                     ))}
                   </div>
                   <p className="mt-2 text-xs text-gray-400">
-                    {new Date(report.created_at).toLocaleDateString('ja-JP')}
+                    {new Date(report.latest_created_at).toLocaleDateString('ja-JP')}
                   </p>
                 </div>
               );
